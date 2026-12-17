@@ -46,7 +46,7 @@ final class AppModel: ObservableObject {
     }
 }
 
-/// Sundial lives in the menu bar only: its item shows today's total, and clicking it opens a panel with the
+/// Sundial lives in the menu bar only: its item shows an icon, and today's total if you choose, and clicking it opens a panel with the
 /// overview, as MemoryLens does. A panel needs no activation, so it always opens in front.
 struct SundialApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
@@ -72,7 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         let alert = NSAlert()
         alert.messageText = String(localized: "Sundial is running in the menu bar")
-        alert.informativeText = String(localized: "Click its icon and today's total in the menu bar to see the overview. If you can't see it, the menu bar may have no room for it, or it may be turned off in System Settings › Menu Bar.")
+        alert.informativeText = String(localized: "Click its icon in the menu bar to see the overview. If you can't see it, the menu bar may have no room for it, or it may be turned off in System Settings › Menu Bar.")
         alert.addButton(withTitle: String(localized: "OK"))
         alert.addButton(withTitle: String(localized: "Quit Sundial"))
         NSApp.activate(ignoringOtherApps: true)
@@ -81,13 +81,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// Whether the menu bar item shows today's total beside its icon
+let showTodayInMenuBarKey = "showTodayInMenuBar"
+
 struct MenuBarLabel: View {
     @ObservedObject var model: AppModel
     @ObservedObject var recorder: Recorder
+    /// Off by default: the icon alone keeps a crowded menu bar short
+    @AppStorage(showTodayInMenuBarKey) private var showToday = false
 
     var body: some View {
         Image(systemName: recorder.paused ? "pause.circle" : "sun.max")
-        Text(model.today)
+        if showToday {
+            Text(model.today)
+        }
     }
 }
 
