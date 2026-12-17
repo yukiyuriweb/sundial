@@ -64,8 +64,10 @@ func runAgentHook(tool: String) {
 
     func startTurn() {
         if let open { run("UPDATE agent_spans SET closed = 1 WHERE id = ?", [open.id]) }
+        // Like your own time, a turn outside a project isn't stored.
+        guard let project = cwd.flatMap(gitProject(forPath:)) else { return }
         run("INSERT INTO agent_spans (tool, session, project, cwd, start, end, busy) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            [tool, session, cwd.flatMap(gitProject(forPath:)), cwd.map(abbreviated), now, now,
+            [tool, session, project, cwd.map(abbreviated), now, now,
              Int64(event == "PreToolUse" ? 1 : 0)])
     }
 
