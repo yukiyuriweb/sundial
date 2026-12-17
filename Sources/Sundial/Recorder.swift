@@ -73,11 +73,7 @@ final class Recorder: ObservableObject {
         let anyInput = CGEventType(rawValue: ~0)!
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
         guard idle < (Self.readingApps.contains(bundle) ? Self.readingIdleLimit : Self.idleLimit) else { return }
-        // Outside a project only the app is kept: which pages or windows were open there is of no use here,
-        // and is better not stored.
-        let seen = activity(of: app, bundle: bundle)
-        store.record(seen.project == nil ? Activity(bundle: bundle, app: seen.app, project: nil, detail: nil) : seen,
-                     at: Date(), interval: Self.interval)
+        store.record(activity(of: app, bundle: bundle), at: Date(), interval: Self.interval)
     }
 
     // MARK: What the front app shows

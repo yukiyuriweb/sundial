@@ -23,7 +23,7 @@ private func slotColor(_ index: Int) -> Color {
     })
 }
 
-/// "No Project", "Other Projects", and projects past the eighth on one screen
+/// "Other Projects" and projects past the eighth on one screen
 let mutedColor = Color.gray.opacity(0.5)
 
 /// Gives each project a color of its own that stays the same across views, periods and launches. A project

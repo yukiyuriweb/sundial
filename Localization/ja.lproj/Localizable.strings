@@ -5,9 +5,8 @@
 "Last 30 Days" = "過去 30 日間";
 
 /* Projects */
-"No Project" = "プロジェクトなし";
 "No Activity" = "記録がありません";
-"Time you spend in apps shows up here." = "アプリを使った時間がここに表示されます。";
+"Time you spend on projects shows up here." = "プロジェクトに使った時間がここに表示されます。";
 "Recording is paused." = "記録を一時停止しています。";
 "Select a Project" = "プロジェクトを選択";
 "Apps" = "アプリ";

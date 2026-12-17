@@ -35,7 +35,8 @@ func switching(_ spans: [Span], in range: Range<Date>) -> SwitchStats {
     var projectTime: TimeInterval = 0
     for span in spans.sorted(by: { $0.start < $1.start }) {
         let start = max(span.start, range.lowerBound), end = min(span.end, range.upperBound)
-        guard start < end, let project = span.project?.lowercased() else { continue }
+        guard start < end else { continue }
+        let project = span.project.lowercased()
         projectTime += end.timeIntervalSince(start)
         if let previous = visits.last, previous.project == project, start.timeIntervalSince(previous.end) < 300 {
             visits[visits.count - 1].end = max(previous.end, end)
