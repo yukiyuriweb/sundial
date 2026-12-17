@@ -15,7 +15,7 @@ struct Span {
     let end: Date
     let bundle: String
     let app: String
-    let project: String?
+    let project: String
     let detail: String?
 
     func seconds(in range: Range<Date>) -> TimeInterval {
@@ -28,7 +28,7 @@ struct AgentSpan {
     let start: Date
     let end: Date
     let tool: String
-    let project: String?
+    let project: String
 
     func seconds(in range: Range<Date>) -> TimeInterval {
         max(0, min(end, range.upperBound).timeIntervalSince(max(start, range.lowerBound)))
@@ -121,16 +121,20 @@ final class Store: ObservableObject {
         }
     }
 
-    /// Credits the `interval` seconds up to `now` to the activity. It extends the latest span when that span
-    /// is the same activity and ended at the previous sample; otherwise it starts a new one.
+    /// Credits the `interval` seconds up to `now` to project activity. It extends the latest span when that
+    /// span is the same activity and ended at the previous sample; otherwise it starts a new one.
     func record(_ activity: Activity, at now: Date, interval: TimeInterval) {
+        guard let project = activity.project else {
+            last = nil
+            return
+        }
         let t = now.timeIntervalSince1970
         if let last, last.activity == activity, t - last.end <= interval * 1.5 {
             run("UPDATE spans SET end = ? WHERE id = ?", [t, last.id])
             self.last?.end = t
         } else {
             run("INSERT INTO spans (start, end, bundle, app, project, detail) VALUES (?, ?, ?, ?, ?, ?)",
-                [t - interval, t, activity.bundle, activity.app, activity.project, activity.detail])
+                [t - interval, t, activity.bundle, activity.app, project, activity.detail])
             last = (sqlite3_last_insert_rowid(db), activity, t)
         }
         unshown = true
@@ -156,36 +160,42 @@ final class Store: ObservableObject {
         }
     }
 
-    /// Spans that overlap the range
+    /// Project spans that overlap the range
     func spans(in range: Range<Date>) -> [Span] {
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT start, end, bundle, app, project, detail FROM spans WHERE end > ? AND start < ? ORDER BY start",
-                                 -1, &stmt, nil) == SQLITE_OK else { return [] }
+        guard sqlite3_prepare_v2(db, """
+            SELECT start, end, bundle, app, project, detail FROM spans
+            WHERE end > ? AND start < ? AND project IS NOT NULL ORDER BY start
+            """, -1, &stmt, nil) == SQLITE_OK else { return [] }
         defer { sqlite3_finalize(stmt) }
         bind(stmt, [range.lowerBound.timeIntervalSince1970, range.upperBound.timeIntervalSince1970])
         func text(_ i: Int32) -> String? { sqlite3_column_text(stmt, i).map { String(cString: $0) } }
         var result: [Span] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
+            guard let project = text(4) else { continue }
             result.append(Span(start: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 0)),
                                end: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 1)),
-                               bundle: text(2) ?? "", app: text(3) ?? "", project: text(4), detail: text(5)))
+                               bundle: text(2) ?? "", app: text(3) ?? "", project: project, detail: text(5)))
         }
         return result
     }
 
-    /// Agent turns that overlap the range
+    /// Agent turns on projects that overlap the range
     func agentSpans(in range: Range<Date>) -> [AgentSpan] {
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT start, end, tool, project FROM agent_spans WHERE end > ? AND start < ? ORDER BY start",
-                                 -1, &stmt, nil) == SQLITE_OK else { return [] }
+        guard sqlite3_prepare_v2(db, """
+            SELECT start, end, tool, project FROM agent_spans
+            WHERE end > ? AND start < ? AND project IS NOT NULL ORDER BY start
+            """, -1, &stmt, nil) == SQLITE_OK else { return [] }
         defer { sqlite3_finalize(stmt) }
         bind(stmt, [range.lowerBound.timeIntervalSince1970, range.upperBound.timeIntervalSince1970])
         var result: [AgentSpan] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
+            guard let project = sqlite3_column_text(stmt, 3) else { continue }
             result.append(AgentSpan(start: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 0)),
                                     end: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 1)),
                                     tool: sqlite3_column_text(stmt, 2).map { String(cString: $0) } ?? "",
-                                    project: sqlite3_column_text(stmt, 3).map { String(cString: $0) }))
+                                    project: String(cString: project)))
         }
         return result
     }

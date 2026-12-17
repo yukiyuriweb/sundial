@@ -32,11 +32,11 @@ struct Share: Identifiable {
     let seconds: TimeInterval
 }
 
-/// Time on one project, or on everything outside a project when `name` is nil. `seconds` is your own time in
-/// apps; agents' time is kept apart, since agents run while you do other things and alongside each other.
+/// Time on one project. `seconds` is your own time in apps; agents' time is kept apart, since agents run
+/// while you do other things and alongside each other.
 struct ProjectSummary: Identifiable {
     let id: String
-    let name: String?
+    let name: String
     let seconds: TimeInterval
     let apps: [Share]
     let details: [Share]
@@ -57,11 +57,11 @@ func agentName(_ tool: String) -> String {
 func summarize(_ spans: [Span], agents agentSpans: [AgentSpan], in range: Range<Date>) -> [ProjectSummary] {
     var groups: [String: [Span]] = [:]
     for span in spans where span.seconds(in: range) > 0 {
-        groups[span.project?.lowercased() ?? "", default: []].append(span)
+        groups[span.project.lowercased(), default: []].append(span)
     }
     var agentGroups: [String: [AgentSpan]] = [:]
     for span in agentSpans where span.seconds(in: range) > 0 {
-        agentGroups[span.project?.lowercased() ?? "", default: []].append(span)
+        agentGroups[span.project.lowercased(), default: []].append(span)
     }
     func shares<T>(_ items: [T], seconds: (T) -> TimeInterval, key: (T) -> (id: String, name: String, bundle: String)?) -> [Share] {
         var totals: [String: (name: String, bundle: String, seconds: TimeInterval)] = [:]
@@ -78,10 +78,10 @@ func summarize(_ spans: [Span], agents agentSpans: [AgentSpan], in range: Range<
         let spans = groups[key] ?? []
         let agentSpans = agentGroups[key] ?? []
         // The spelling that got the most time names the project
-        let name = shares(spans, seconds: inRange) { $0.project.map { ($0, $0, "") } }.first?.name
-            ?? agentSpans.first?.project
+        let name = shares(spans, seconds: inRange) { ($0.project, $0.project, "") }.first?.name
+            ?? agentSpans.first?.project ?? key
         return ProjectSummary(
-            id: key, name: key.isEmpty ? nil : name,
+            id: key, name: name,
             seconds: spans.reduce(0) { $0 + inRange($1) },
             apps: shares(spans, seconds: inRange) { ($0.bundle, $0.app, $0.bundle) },
             details: shares(spans, seconds: inRange) { span in span.detail.map { (span.bundle + "\n" + $0, $0, span.bundle) } },
@@ -89,7 +89,7 @@ func summarize(_ spans: [Span], agents agentSpans: [AgentSpan], in range: Range<
             agents: shares(agentSpans, seconds: agentInRange) { ($0.tool, agentName($0.tool), "") })
     }
     // Ties go by name, so equal rows don't swap places between reloads
-    .sorted { ($0.name == nil ? 1 : 0, -$0.seconds, -$0.agentSeconds, $0.id) < ($1.name == nil ? 1 : 0, -$1.seconds, -$1.agentSeconds, $1.id) }
+    .sorted { (-$0.seconds, -$0.agentSeconds, $0.id) < (-$1.seconds, -$1.agentSeconds, $1.id) }
 }
 
 func formatDuration(_ seconds: TimeInterval) -> String {

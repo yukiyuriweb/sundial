@@ -8,7 +8,7 @@ struct OverviewData {
         let id: String
         let name: String
         let seconds: TimeInterval
-        /// "No Project" and "Other Projects" are drawn muted, apart from real projects
+        /// "Other Projects" is drawn muted
         let muted: Bool
     }
 
@@ -52,19 +52,15 @@ func overview(_ spans: [Span], period: Period, now: Date = Date()) -> OverviewDa
     }
 
     let projects = summarize(spans, agents: [], in: range).filter { $0.seconds > 0 }
-    let named = projects.filter { $0.name != nil }
     let total = projects.reduce(0) { $0 + $1.seconds }
-    var shares = named.prefix(8).map { OverviewData.Share(id: $0.id, name: $0.name!, seconds: $0.seconds, muted: false) }
-    let rest = named.dropFirst(8).reduce(0) { $0 + $1.seconds }
+    var shares = projects.prefix(8).map { OverviewData.Share(id: $0.id, name: $0.name, seconds: $0.seconds, muted: false) }
+    let rest = projects.dropFirst(8).reduce(0) { $0 + $1.seconds }
     if rest > 0 {
         shares.append(OverviewData.Share(id: otherProjectsID, name: String(localized: "Other Projects"), seconds: rest, muted: true))
     }
-    if let none = projects.first(where: { $0.name == nil }) {
-        shares.append(OverviewData.Share(id: "\u{0}none", name: String(localized: "No Project"), seconds: none.seconds, muted: true))
-    }
-    let trends = named.prefix(6).map { project in
-        OverviewData.Trend(id: project.id, name: project.name!,
-                           daily: daily(spans.filter { $0.project?.lowercased() == project.id }))
+    let trends = projects.prefix(6).map { project in
+        OverviewData.Trend(id: project.id, name: project.name,
+                           daily: daily(spans.filter { $0.project.lowercased() == project.id }))
     }
     let totals = daily(spans)
     return OverviewData(
@@ -80,7 +76,6 @@ struct DayRow: Identifiable {
     let id: String
     let name: String
     let seconds: TimeInterval
-    let muted: Bool
     let blocks: [Range<Date>]
 }
 
@@ -90,7 +85,7 @@ func dayRows(_ spans: [Span], day: Range<Date>) -> [DayRow] {
     let projects = summarize(spans, agents: [], in: day).filter { $0.seconds > 0 }
     return projects.map { project in
         var blocks: [Range<Date>] = []
-        let mine = spans.filter { ($0.project?.lowercased() ?? "") == project.id }
+        let mine = spans.filter { $0.project.lowercased() == project.id }
             .map { max($0.start, day.lowerBound)..<min($0.end, day.upperBound) }
             .filter { !$0.isEmpty }
             .sorted { $0.lowerBound < $1.lowerBound }
@@ -106,8 +101,7 @@ func dayRows(_ spans: [Span], day: Range<Date>) -> [DayRow] {
             let end = min(max(block.upperBound, block.lowerBound.addingTimeInterval(120)), day.upperBound)
             return min(block.lowerBound, end.addingTimeInterval(-120))..<end
         }
-        return DayRow(id: project.id, name: project.name ?? String(localized: "No Project"),
-                      seconds: project.seconds, muted: project.name == nil, blocks: blocks)
+        return DayRow(id: project.id, name: project.name, seconds: project.seconds, blocks: blocks)
     }
 }
 

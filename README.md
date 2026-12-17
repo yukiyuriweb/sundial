@@ -20,13 +20,13 @@ A lightweight, native macOS time tracker in the spirit of [WakaTime](https://wak
 | Brave | AppleScript | Address of the active tab; on github.com, the repository counts as the project |
 | Any other app | Accessibility API | Document (file) of the focused window |
 
-Time outside a project is kept by app only: the pages and windows open there aren't stored.
+Sundial counts only activity it can match to a project.
 
 The project is the Git repository holding the file or directory, found by looking for `.git` up to the home folder. A linked worktree counts as its main repository, and project names are matched without regard to case, so the GitHub repository `rejoin` joins the local folder `Rejoin`.
 
 Sundial needs two kinds of permission, which macOS asks for the first time they are used:
 
-- **Accessibility**, to read the document of the focused window. Without it, only app names are recorded.
+- **Accessibility**, to read the document of the focused window. Without it, only Ghostty and Brave are recorded.
 - **Automation** for Ghostty and Brave, to read the working directory and the address.
 
 Sundial is signed ad hoc, so macOS treats every new build as a new app, and turning the old entry off and on again doesn't carry the permission over. After rebuilding, remove Sundial from System Settings › Privacy & Security › Accessibility with − (or run `tccutil reset Accessibility local.sundial`), then open Sundial and allow it again.

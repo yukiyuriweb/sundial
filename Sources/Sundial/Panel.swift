@@ -21,7 +21,7 @@ struct PanelView: View {
     /// The median of those days' switches per hour
     @State private var usualRate: Double?
     @State private var palette: [String: Color] = [:]
-    /// What the panel has opened, last on top: a project's id ("" for time outside any project), or
+    /// What the panel has opened, last on top: a project's id, or
     /// otherProjectsID for the list of projects the overview leaves out
     @State private var path: [String] = []
     private var selected: String? { path.last }
@@ -30,7 +30,7 @@ struct PanelView: View {
     /// worked on, which have none of your own time
     private var otherProjects: [ProjectSummary] {
         let shown = Set(data?.shares.filter { !$0.muted }.map(\.id) ?? [])
-        return summaries.filter { $0.name != nil && !shown.contains($0.id) }
+        return summaries.filter { !shown.contains($0.id) }
     }
     @State private var contentHeight: CGFloat = 400
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
@@ -57,7 +57,7 @@ struct PanelView: View {
                             // With none of your own time, projects only agents worked on still open from here
                             if let data, data.shares.isEmpty, otherProjects.isEmpty {
                                 ContentUnavailableView("No Activity", systemImage: "sun.max",
-                                                       description: Text(recorder.paused ? "Recording is paused." : "Time you spend in apps shows up here."))
+                                                       description: Text(recorder.paused ? "Recording is paused." : "Time you spend on projects shows up here."))
                                     .card()
                             } else if let data {
                                 // Side by side, stretched to the taller one; no trends when no project had your time
@@ -117,7 +117,7 @@ struct PanelView: View {
         let rates = previousDays.compactMap { switching(previous, in: $0).perHour }.sorted()
         usualRate = rates.isEmpty ? nil : rates[rates.count / 2]
         // The period's projects first, by time, then any only the shown day has
-        let keys = (data?.shares.filter { !$0.muted }.map(\.id) ?? []) + rows.filter { !$0.muted }.map(\.id)
+        let keys = (data?.shares.filter { !$0.muted }.map(\.id) ?? []) + rows.map(\.id)
         var seen = Set<String>()
         palette = ProjectPalette.colors(for: keys.filter { seen.insert($0).inserted })
         // Drop what the new period doesn't have
@@ -162,8 +162,7 @@ struct PanelView: View {
             Text("Projects").font(.headline)
             ForEach(data.shares) { share in
                 // "Other Projects" opens the list of the projects in it
-                let target = share.id == "\u{0}none" ? "" : share.id
-                HoverRow(enabled: true) { path.append(target) } content: {
+                HoverRow(enabled: true) { path.append(share.id) } content: {
                     HStack(spacing: 10) {
                         Text(share.name)
                             .foregroundStyle(share.muted ? .secondary : .primary)
@@ -266,7 +265,6 @@ struct PanelView: View {
                     ForEach(rows) { row in
                         GridRow {
                             Text(row.name)
-                                .foregroundStyle(row.muted ? .secondary : .primary)
                                 .lineLimit(1)
                                 // A long name mustn't squeeze the strips to nothing
                                 .frame(maxWidth: 130, alignment: .trailing)
@@ -276,7 +274,7 @@ struct PanelView: View {
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
                                 .gridColumnAlignment(.trailing)
-                            DayStrip(blocks: row.blocks, day: timelineRange(rows, day: dayRange), color: row.muted ? mutedColor : palette[row.id] ?? mutedColor)
+                            DayStrip(blocks: row.blocks, day: timelineRange(rows, day: dayRange), color: palette[row.id] ?? mutedColor)
                                 .frame(height: 14)
                         }
                     }
@@ -388,7 +386,7 @@ struct OtherProjectsCard: View {
             ForEach(projects) { project in
                 HoverRow(enabled: true) { open(project.id) } content: {
                     HStack {
-                        Text(project.name ?? "").lineLimit(1)
+                        Text(project.name).lineLimit(1)
                         Spacer()
                         if project.seconds > 0 {
                             Text(formatDuration(project.seconds)).foregroundStyle(.secondary).monospacedDigit()
@@ -421,7 +419,7 @@ struct ProjectCard: View {
                 Button(action: back) { Image(systemName: "chevron.left") }
                     .buttonStyle(.borderless)
                     .help("Back")
-                Text(project.name ?? String(localized: "No Project")).font(.headline)
+                Text(project.name).font(.headline)
                 Spacer()
                 Text(period.title).font(.subheadline).foregroundStyle(.secondary)
             }
@@ -448,8 +446,7 @@ struct ProjectCard: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
-                // Time outside a project is kept by app only, with no pages or windows
-                if project.name != nil, !project.details.isEmpty {
+                if !project.details.isEmpty {
                     section("Files, Folders and Pages") {
                         // The top ten tell where most of the time went; a panel is for a glance
                         ForEach(project.details.prefix(10)) { detail in
