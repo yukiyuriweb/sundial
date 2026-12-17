@@ -22,6 +22,7 @@
 
 /* Menu bar */
 "Open Sundial" = "Sundial を開く";
+"Show Today's Total in Menu Bar" = "メニューバーに今日の合計を表示";
 "Open at Login" = "ログイン時に開く";
 "Quit Sundial" = "Sundial を終了";
 
@@ -80,7 +81,7 @@
 
 /* Reopen */
 "Sundial is running in the menu bar" = "Sundial はメニューバーで動いています";
-"Click its icon and today's total in the menu bar to see the overview. If you can't see it, the menu bar may have no room for it, or it may be turned off in System Settings › Menu Bar." = "メニューバーのアイコンと今日の合計をクリックすると、概要が開きます。見当たらない場合は、メニューバーに表示する場所がないか、システム設定の「メニューバー」で表示が切られている可能性があります。";
+"Click its icon in the menu bar to see the overview. If you can't see it, the menu bar may have no room for it, or it may be turned off in System Settings › Menu Bar." = "メニューバーのアイコンをクリックすると、概要が開きます。見当たらない場合は、メニューバーに表示する場所がないか、システム設定の「メニューバー」で表示が切られている可能性があります。";
 "OK" = "OK";
 /* Switching */
 "Switches" = "切り替え";

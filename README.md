@@ -1,6 +1,6 @@
 # Sundial
 
-A lightweight, native macOS time tracker in the spirit of [WakaTime](https://wakatime.com), with no editor plugins and nothing sent anywhere. It lives in the menu bar, notes every few seconds which app is in front and what it shows, and adds the time up by project. Clicking its menu bar item, which shows today's total, opens a panel with the overview.
+A lightweight, native macOS time tracker in the spirit of [WakaTime](https://wakatime.com), with no editor plugins and nothing sent anywhere. It lives in the menu bar, notes every few seconds which app is in front and what it shows, and adds the time up by project. Clicking its menu bar icon opens a panel with the overview; the panel's More menu can add today's total beside the icon.
 
 - Every 5 seconds, records the front app and the file, folder or page it shows, and works out the Git repository it belongs to
 - Stops counting when the screen is locked or asleep, when recording is paused, or after 3 minutes without keyboard or mouse input (10 minutes in apps you mostly read in)

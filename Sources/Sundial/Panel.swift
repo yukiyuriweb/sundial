@@ -10,6 +10,7 @@ struct PanelView: View {
     @EnvironmentObject private var store: Store
     @EnvironmentObject private var recorder: Recorder
     @AppStorage("overviewPeriod") private var periodRaw = Period.week.rawValue
+    @AppStorage(showTodayInMenuBarKey) private var showTodayInMenuBar = false
     @State private var day = Calendar.current.startOfDay(for: Date())
     @State private var data: OverviewData?
     @State private var summaries: [ProjectSummary] = []
@@ -337,6 +338,7 @@ struct PanelView: View {
             Spacer()
             Menu {
                 Button(recorder.paused ? "Resume Recording" : "Pause Recording") { recorder.paused.toggle() }
+                Toggle("Show Today's Total in Menu Bar", isOn: $showTodayInMenuBar)
                 Toggle("Open at Login", isOn: Binding(
                     get: { openAtLogin },
                     set: { on in
