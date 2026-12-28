@@ -1,9 +1,7 @@
 import AppKit
-import ApplicationServices
 
 enum BundleID {
     static let ghostty = "com.mitchellh.ghostty"
-    static let brave = "com.brave.Browser"
     static let fount = "local.fount"
     static let rejoin = "local.rejoin"
     static let markdownPreview = "doc.md-preview"
@@ -23,7 +21,9 @@ final class Recorder: ObservableObject {
     @Published var paused = UserDefaults.standard.bool(forKey: "paused") {
         didSet { UserDefaults.standard.set(paused, forKey: "paused") }
     }
-    @Published private(set) var hasAccessibility = AXIsProcessTrusted()
+    @Published var trackedApps: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "trackedApps") ?? []) {
+        didSet { UserDefaults.standard.set(Array(trackedApps).sorted(), forKey: "trackedApps") }
+    }
     var onTick: (() -> Void)?
 
     private let store: Store
@@ -53,12 +53,6 @@ final class Recorder: ObservableObject {
         timer?.tolerance = 1
     }
 
-    /// Shows the system prompt that leads to Privacy & Security › Accessibility
-    func requestAccessibility() {
-        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-        hasAccessibility = AXIsProcessTrustedWithOptions(options)
-    }
-
     private func observe(_ center: NotificationCenter, _ name: Notification.Name, _ change: @escaping @MainActor (Recorder) -> Void) {
         center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { if let self { change(self) } }
@@ -67,13 +61,14 @@ final class Recorder: ObservableObject {
 
     private func tick() {
         defer { onTick?() }
-        if hasAccessibility != AXIsProcessTrusted() { hasAccessibility.toggle() }
         guard !paused, !locked, !screensAsleep, !sessionInactive,
               let app = NSWorkspace.shared.frontmostApplication, let bundle = app.bundleIdentifier else { return }
         let anyInput = CGEventType(rawValue: ~0)!
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
         guard idle < (Self.readingApps.contains(bundle) ? Self.readingIdleLimit : Self.idleLimit) else { return }
-        store.record(activity(of: app, bundle: bundle), at: Date(), interval: Self.interval)
+        let activity = activity(of: app, bundle: bundle)
+        let trackApp = activity.project == nil && trackedApps.contains(bundle)
+        store.record(activity, at: Date(), interval: Self.interval, trackApp: trackApp)
     }
 
     // MARK: What the front app shows
@@ -82,8 +77,6 @@ final class Recorder: ObservableObject {
         let name = app.localizedName ?? bundle
         switch bundle {
         case Bundle.main.bundleIdentifier:
-            // Sundial itself, with its panel open: an Accessibility query to its own process would be answered
-            // on the main thread it blocks, holding the panel for up to the timeout.
             return Activity(bundle: bundle, app: name, project: nil, detail: nil)
         case BundleID.ghostty:
             let script = """
@@ -96,22 +89,8 @@ final class Recorder: ObservableObject {
             if let cwd = runScript(script), !cwd.isEmpty {
                 return Activity(bundle: bundle, app: name, project: project(forPath: cwd), detail: abbreviated(cwd))
             }
-        case BundleID.brave:
-            let script = """
-                tell application id "\(BundleID.brave)"
-                    with timeout of 2 seconds
-                        return URL of active tab of front window
-                    end timeout
-                end tell
-                """
-            if let url = runScript(script).flatMap(URL.init(string:)) {
-                return Activity(bundle: bundle, app: name, project: githubRepo(url), detail: pageDetail(url))
-            }
         default:
             break
-        }
-        if let document = focusedDocument(of: app.processIdentifier), let url = URL(string: document), url.isFileURL {
-            return Activity(bundle: bundle, app: name, project: project(forPath: url.path), detail: abbreviated(url.path))
         }
         return Activity(bundle: bundle, app: name, project: nil, detail: nil)
     }
@@ -121,19 +100,6 @@ final class Recorder: ObservableObject {
         scripts[source] = script
         var error: NSDictionary?
         return script?.executeAndReturnError(&error).stringValue
-    }
-
-    /// The document (a file URL) of the app's focused window, through the Accessibility API
-    private func focusedDocument(of pid: pid_t) -> String? {
-        guard hasAccessibility else { return nil }
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 1)
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &value) == .success,
-              let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        var document: CFTypeRef?
-        AXUIElementCopyAttributeValue(value as! AXUIElement, kAXDocumentAttribute as CFString, &document)
-        return document as? String
     }
 
     // MARK: Projects
@@ -147,23 +113,5 @@ final class Recorder: ObservableObject {
         let result = gitProject(forPath: dir)
         projectCache[dir] = result
         return result
-    }
-
-    private static let githubReserved: Set<String> = [
-        "settings", "notifications", "orgs", "organizations", "marketplace", "explore", "topics", "search",
-        "pulls", "issues", "new", "login", "sponsors", "features", "codespaces", "dashboard",
-    ]
-
-    /// The repository name in a github.com address
-    private func githubRepo(_ url: URL) -> String? {
-        let parts = url.pathComponents.filter { $0 != "/" }
-        guard url.host == "github.com", parts.count >= 2, !Self.githubReserved.contains(parts[0]) else { return nil }
-        return parts[1]
-    }
-
-    /// The page's host and path, so pull requests and files stay apart (only GitHub pages, which belong to a
-    /// project, are kept)
-    private func pageDetail(_ url: URL) -> String? {
-        url.host.map { $0 + url.path }
     }
 }

@@ -14,7 +14,11 @@ struct PanelView: View {
     @State private var day = Calendar.current.startOfDay(for: Date())
     @State private var data: OverviewData?
     @State private var summaries: [ProjectSummary] = []
+    @State private var appShares: [Share] = []
     @State private var rows: [DayRow] = []
+    @State private var rowsDayRange: Range<Date>?
+    @State private var usage: UsageSummary?
+    @State private var usageTask: Task<Void, Never>?
     @State private var switches: SwitchStats?
     /// Over the seven days before the shown one: half hours past this many switches are busier than usual
     @State private var usualHalfHour: Double?
@@ -50,10 +54,15 @@ struct PanelView: View {
                     VStack(spacing: 10) {
                         if selected == otherProjectsID {
                             OtherProjectsCard(projects: otherProjects, period: period) { path.append($0) } back: { path.removeLast() }
+                        } else if selected == trackedAppsID {
+                            TrackedAppsCard(recorder: recorder) { path.removeLast() }
                         } else if let selected, let project = summaries.first(where: { $0.id == selected }) {
-                            ProjectCard(project: project, period: period) { path.removeLast() }
+                            ProjectCard(project: project, usage: usage?.byProject[project.id], period: period) { path.removeLast() }
                         } else {
                             headerCard
+                            if let usage, !usage.total.isEmpty {
+                                usageCard(usage)
+                            }
                             // With none of your own time, projects only agents worked on still open from here
                             if let data, data.shares.isEmpty, otherProjects.isEmpty {
                                 ContentUnavailableView("No Activity", systemImage: "sun.max",
@@ -66,6 +75,9 @@ struct PanelView: View {
                                     if !data.trends.isEmpty { trendsCard(data) }
                                 }
                                 .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if !appShares.isEmpty {
+                                appsCard(appShares)
                             }
                             dayCard
                         }
@@ -105,8 +117,18 @@ struct PanelView: View {
         let spans = store.spans(in: range)
         data = overview(spans, period: period, now: now)
         summaries = summarize(spans, agents: store.agentSpans(in: range), in: range)
+        appShares = store.appShares(in: range)
+        let dayRange = self.dayRange
         let daySpans = store.spans(in: dayRange)
         rows = dayRows(daySpans, day: dayRange)
+        rowsDayRange = dayRange
+        usageTask?.cancel()
+        usageTask = Task {
+            let result = await UsageAggregator.shared.summarize(in: range)
+            if !Task.isCancelled {
+                usage = result
+            }
+        }
         let calendar = Calendar.current
         let previousDays = (1...7).map { n in
             calendar.date(byAdding: .day, value: -n, to: day)!..<calendar.date(byAdding: .day, value: 1 - n, to: day)!
@@ -121,7 +143,10 @@ struct PanelView: View {
         var seen = Set<String>()
         palette = ProjectPalette.colors(for: keys.filter { seen.insert($0).inserted })
         // Drop what the new period doesn't have
-        path = path.filter { id in id == otherProjectsID ? !otherProjects.isEmpty : summaries.contains { $0.id == id } }
+        path = path.filter { id in
+            if id == trackedAppsID { return true }
+            return id == otherProjectsID ? !otherProjects.isEmpty : summaries.contains { $0.id == id }
+        }
     }
 
     // MARK: Header
@@ -244,9 +269,10 @@ struct PanelView: View {
                 ContentUnavailableView("No activity on this day.", systemImage: "sun.horizon")
                     .frame(maxWidth: .infinity, minHeight: 80)
             } else {
+                let shownDay = rowsDayRange ?? dayRange
                 Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
                     if let switches, !switches.switches.isEmpty {
-                        let range = timelineRange(rows, day: dayRange)
+                        let range = timelineRange(rows, day: shownDay)
                         GridRow {
                             Text("Switches")
                                 .foregroundStyle(.secondary)
@@ -274,14 +300,14 @@ struct PanelView: View {
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
                                 .gridColumnAlignment(.trailing)
-                            DayStrip(blocks: row.blocks, day: timelineRange(rows, day: dayRange), color: palette[row.id] ?? mutedColor)
+                            DayStrip(blocks: row.blocks, day: timelineRange(rows, day: shownDay), color: palette[row.id] ?? mutedColor)
                                 .frame(height: 14)
                         }
                     }
                     GridRow {
                         Color.clear.frame(width: 0, height: 0)
                         Color.clear.frame(width: 0, height: 0)
-                        HourAxis(day: timelineRange(rows, day: dayRange))
+                        HourAxis(day: timelineRange(rows, day: shownDay))
                     }
                 }
                 .font(.callout)
@@ -302,6 +328,56 @@ struct PanelView: View {
             Spacer()
         }
         .help("Switches between projects, with time outside any project left out. Frequent, short back-and-forth wears on attention.")
+    }
+
+    private func usageCard(_ usage: UsageSummary) -> some View {
+        let total = usage.total
+        let tools = usage.byTool.sorted { $0.value.totalTokens > $1.value.totalTokens }
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("AI Usage").font(.headline)
+            HStack(alignment: .top, spacing: 24) {
+                figure("Tokens", formatTokens(total.totalTokens))
+                figure("Input", formatTokens(total.inputTokens))
+                figure("Cached", formatTokens(total.cachedTokens))
+                figure("Output", formatTokens(total.outputTokens))
+                figure("Prompts", total.prompts.formatted(.number))
+                if total.prompts > 0 {
+                    figure("Avg Length", total.avgPromptLength.formatted(.number))
+                }
+                Spacer(minLength: 0)
+            }
+            if !tools.isEmpty {
+                HStack(spacing: 14) {
+                    ForEach(tools, id: \.key) { tool, t in
+                        Text("\(agentName(tool)): \(formatTokens(t.totalTokens)) (\(t.prompts.formatted(.number)))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    Spacer()
+                }
+            }
+        }
+        .card()
+    }
+
+    private func appsCard(_ shares: [Share]) -> some View {
+        let total = shares.reduce(0) { $0 + $1.seconds }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Apps").font(.headline)
+                Spacer()
+                Text(formatDuration(total)).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+            }
+            VStack(spacing: 6) {
+                ForEach(shares) { app in
+                    ShareRow(share: app, total: total) {
+                        Image(nsImage: appIcon(app.bundle)).resizable().frame(width: 18, height: 18)
+                    }
+                }
+            }
+        }
+        .card()
     }
 
     private func switchFigure(_ label: LocalizedStringKey, _ value: String, usual: String? = nil) -> some View {
@@ -332,12 +408,13 @@ struct PanelView: View {
             .fixedSize()
             if recorder.paused {
                 Label("Recording Paused", systemImage: "pause.circle").foregroundStyle(.secondary)
-            } else if !recorder.hasAccessibility {
-                Label("Accessibility access needed", systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
             }
             Spacer()
             Menu {
                 Button(recorder.paused ? "Resume Recording" : "Pause Recording") { recorder.paused.toggle() }
+                Button("Tracked Apps…") {
+                    if path.last != trackedAppsID { path.append(trackedAppsID) }
+                }
                 Toggle("Show Today's Total in Menu Bar", isOn: $showTodayInMenuBar)
                 Toggle("Open at Login", isOn: Binding(
                     get: { openAtLogin },
@@ -349,9 +426,6 @@ struct PanelView: View {
                         }
                         openAtLogin = SMAppService.mainApp.status == .enabled
                     }))
-                if !recorder.hasAccessibility {
-                    Button("Allow Accessibility Access…") { recorder.requestAccessibility() }
-                }
                 Divider()
                 Button("Quit Sundial") { NSApp.terminate(nil) }
             } label: {
@@ -408,8 +482,85 @@ struct OtherProjectsCard: View {
 
 /// The project's breakdown for the period in two columns, agents and apps beside files, folders and pages,
 /// so it fits the panel without scrolling: glass cards scroll poorly.
+private let trackedAppsID = "\u{0}trackedApps"
+
+struct InstalledApp: Identifiable {
+    let id: String
+    let name: String
+}
+
+/// Lists installed apps so the user can choose which ones are tracked by app time, separate from projects.
+struct TrackedAppsCard: View {
+    @ObservedObject var recorder: Recorder
+    let back: () -> Void
+    @State private var apps: [InstalledApp] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Button(action: back) { Image(systemName: "chevron.left") }
+                    .buttonStyle(.borderless)
+                    .help("Back")
+                Text("Tracked Apps").font(.headline)
+                Spacer()
+            }
+            Text("Selected apps are counted as app time, separately from projects.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            VStack(spacing: 2) {
+                ForEach(apps) { app in
+                    Toggle(isOn: Binding(
+                        get: { recorder.trackedApps.contains(app.id) },
+                        set: { on in
+                            if on { recorder.trackedApps.insert(app.id) } else { recorder.trackedApps.remove(app.id) }
+                        })) {
+                        HStack(spacing: 8) {
+                            Image(nsImage: appIcon(app.id)).resizable().frame(width: 18, height: 18)
+                            Text(app.name).lineLimit(1)
+                            Spacer()
+                        }
+                    }
+                    .toggleStyle(.checkbox)
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+        .font(.callout)
+        .card()
+        .onAppear { apps = loadApps() }
+    }
+
+    private func loadApps() -> [InstalledApp] {
+        let fm = FileManager.default
+        let dirs = [
+            URL(fileURLWithPath: "/Applications"),
+            fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications"),
+        ]
+        var found: [String: String] = [:]
+        let selfID = Bundle.main.bundleIdentifier
+        for dir in dirs {
+            guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) else { continue }
+            for url in items where url.pathExtension == "app" {
+                guard let bundle = Bundle(url: url), let id = bundle.bundleIdentifier, id != selfID else { continue }
+                let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+                    ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
+                    ?? url.deletingPathExtension().lastPathComponent
+                found[id] = name
+            }
+        }
+        // Keep already-selected IDs visible even if the app was moved
+        for id in recorder.trackedApps where found[id] == nil {
+            found[id] = id
+        }
+        let selected = recorder.trackedApps
+        return found.map { InstalledApp(id: $0.key, name: $0.value) }
+            .sorted { (selected.contains($0.id) ? 0 : 1, $0.name.lowercased()) < (selected.contains($1.id) ? 0 : 1, $1.name.lowercased()) }
+    }
+}
+
 struct ProjectCard: View {
     let project: ProjectSummary
+    let usage: UsageTotals?
     let period: Period
     let back: () -> Void
 
@@ -430,6 +581,32 @@ struct ProjectCard: View {
                             ForEach(project.agents) { agent in
                                 ShareRow(share: agent, total: project.agentSeconds) {
                                     Image(systemName: "sparkles").frame(width: 18, height: 18)
+                                }
+                            }
+                        }
+                    }
+                    if let usage, !usage.isEmpty {
+                        section("AI Usage") {
+                            HStack(spacing: 16) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("Tokens").font(.caption).foregroundStyle(.secondary)
+                                    Text(formatTokens(usage.totalTokens)).font(.subheadline.weight(.semibold)).monospacedDigit()
+                                }
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("Input").font(.caption).foregroundStyle(.secondary)
+                                    Text(formatTokens(usage.inputTokens)).font(.subheadline).monospacedDigit()
+                                }
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("Cached").font(.caption).foregroundStyle(.secondary)
+                                    Text(formatTokens(usage.cachedTokens)).font(.subheadline).monospacedDigit()
+                                }
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("Output").font(.caption).foregroundStyle(.secondary)
+                                    Text(formatTokens(usage.outputTokens)).font(.subheadline).monospacedDigit()
+                                }
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("Prompts").font(.caption).foregroundStyle(.secondary)
+                                    Text(usage.prompts.formatted(.number)).font(.subheadline).monospacedDigit()
                                 }
                             }
                         }
@@ -545,7 +722,9 @@ struct WindowVisibility: NSViewRepresentable {
         private func report() {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                onChange(window?.occlusionState.contains(.visible) == true, window?.screen?.visibleFrame.height)
+                // Use window.isVisible rather than occlusionState alone, so dismissing a Menu inside the panel
+                // doesn't briefly report the panel as closed and reset navigation back to the overview.
+                onChange(window?.isVisible == true, window?.screen?.visibleFrame.height)
             }
         }
     }
