@@ -18,6 +18,7 @@ struct PanelView: View {
     @State private var rows: [DayRow] = []
     @State private var rowsDayRange: Range<Date>?
     @State private var usage: UsageSummary?
+    @State private var usageKey: (period: Period, revision: Int)?
     @State private var usageTask: Task<Void, Never>?
     @State private var switches: SwitchStats?
     /// Over the seven days before the shown one: half hours past this many switches are busier than usual
@@ -117,16 +118,20 @@ struct PanelView: View {
         let spans = store.spans(in: range)
         data = overview(spans, period: period, now: now)
         summaries = summarize(spans, agents: store.agentSpans(in: range), in: range)
-        appShares = store.appShares(in: range)
+        appShares = store.appShares(in: range, bundles: recorder.trackedApps)
         let dayRange = self.dayRange
         let daySpans = store.spans(in: dayRange)
         rows = dayRows(daySpans, day: dayRange)
         rowsDayRange = dayRange
-        usageTask?.cancel()
-        usageTask = Task {
-            let result = await UsageAggregator.shared.summarize(in: range)
-            if !Task.isCancelled {
-                usage = result
+        let nextUsageKey = (period: period, revision: store.revision)
+        if usageKey?.period != nextUsageKey.period || usageKey?.revision != nextUsageKey.revision {
+            usageKey = nextUsageKey
+            usageTask?.cancel()
+            usageTask = Task {
+                let result = await UsageAggregator.shared.summarize(in: range)
+                if !Task.isCancelled {
+                    usage = result
+                }
             }
         }
         let calendar = Calendar.current

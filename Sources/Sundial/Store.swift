@@ -182,7 +182,8 @@ final class Store: ObservableObject {
     }
 
     /// Time spent in explicitly tracked apps (stored with project = NULL) overlapping the range
-    func appShares(in range: Range<Date>) -> [Share] {
+    func appShares(in range: Range<Date>, bundles: Set<String>) -> [Share] {
+        guard !bundles.isEmpty else { return [] }
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, """
             SELECT start, end, bundle, app FROM spans
@@ -193,7 +194,7 @@ final class Store: ObservableObject {
         func text(_ i: Int32) -> String? { sqlite3_column_text(stmt, i).map { String(cString: $0) } }
         var totals: [String: (name: String, seconds: TimeInterval)] = [:]
         while sqlite3_step(stmt) == SQLITE_ROW {
-            guard let bundle = text(2), let app = text(3) else { continue }
+            guard let bundle = text(2), bundles.contains(bundle), let app = text(3) else { continue }
             let start = max(Date(timeIntervalSince1970: sqlite3_column_double(stmt, 0)), range.lowerBound)
             let end = min(Date(timeIntervalSince1970: sqlite3_column_double(stmt, 1)), range.upperBound)
             let seconds = max(0, end.timeIntervalSince(start))

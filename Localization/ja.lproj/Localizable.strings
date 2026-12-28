@@ -16,6 +16,8 @@
 /* Recording */
 "Pause Recording" = "記録を一時停止";
 "Resume Recording" = "記録を再開";
+
+/* Menu bar */
 "Open Sundial" = "Sundial を開く";
 "Show Today's Total in Menu Bar" = "メニューバーに今日の合計を表示";
 "Open at Login" = "ログイン時に開く";

@@ -157,6 +157,7 @@ actor UsageAggregator {
         // Deduplicate streamed assistant chunks by (message.id, requestId), keeping the latest usage.
         var assistantOrder: [String] = []
         var assistantEvents: [String: UsageEvent] = [:]
+        var unkeyedAssistantEvents: [UsageEvent] = []
         var promptEvents: [UsageEvent] = []
 
         for line in content.split(separator: "\n", omittingEmptySubsequences: true) {
@@ -176,11 +177,7 @@ actor UsageAggregator {
                 guard input + cacheCreate + cacheRead + output > 0 else { continue }
                 let msgId = msg["id"] as? String ?? ""
                 let reqId = obj["requestId"] as? String ?? ""
-                let key = "\(msgId)|\(reqId)"
-                if assistantEvents[key] == nil {
-                    assistantOrder.append(key)
-                }
-                assistantEvents[key] = UsageEvent(
+                let event = UsageEvent(
                     timestamp: ts,
                     tool: "claude",
                     project: proj,
@@ -190,6 +187,15 @@ actor UsageAggregator {
                     isPrompt: false,
                     promptChars: 0
                 )
+                if msgId.isEmpty && reqId.isEmpty {
+                    unkeyedAssistantEvents.append(event)
+                } else {
+                    let key = "\(msgId)|\(reqId)"
+                    if assistantEvents[key] == nil {
+                        assistantOrder.append(key)
+                    }
+                    assistantEvents[key] = event
+                }
             } else if type == "user", (obj["isMeta"] as? Bool) != true,
                       let msg = obj["message"] as? [String: Any] {
                 let textLength = claudePromptLength(msg["content"])
@@ -208,7 +214,7 @@ actor UsageAggregator {
             }
         }
 
-        return promptEvents + assistantOrder.compactMap { assistantEvents[$0] }
+        return promptEvents + unkeyedAssistantEvents + assistantOrder.compactMap { assistantEvents[$0] }
     }
 
     private func claudePromptLength(_ content: Any?) -> Int {
@@ -269,10 +275,16 @@ actor UsageAggregator {
     }
 
     private func loadAntigravityProjects() -> [String: String] {
-        guard let db = openDatabase() else { return [:] }
+        let dbURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Sundial/sundial.sqlite")
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(dbURL.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+            if let db { sqlite3_close(db) }
+            return [:]
+        }
         defer { sqlite3_close(db) }
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT session, project FROM agent_spans WHERE tool = 'antigravity' AND project IS NOT NULL", -1, &stmt, nil) == SQLITE_OK else {
+        guard sqlite3_prepare_v2(db, "SELECT session, project FROM agent_spans WHERE tool = 'antigravity' AND project IS NOT NULL ORDER BY end", -1, &stmt, nil) == SQLITE_OK else {
             return [:]
         }
         defer { sqlite3_finalize(stmt) }
