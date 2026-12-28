@@ -18,7 +18,7 @@ struct PanelView: View {
     @State private var rows: [DayRow] = []
     @State private var rowsDayRange: Range<Date>?
     @State private var usage: UsageSummary?
-    @State private var usageKey: (period: Period, revision: Int)?
+    @State private var usageKey: (period: Period, start: Date, revision: Int)?
     @State private var usageTask: Task<Void, Never>?
     @State private var switches: SwitchStats?
     /// Over the seven days before the shown one: half hours past this many switches are busier than usual
@@ -110,6 +110,7 @@ struct PanelView: View {
         .task(id: store.revision) { reload() }
         .onChange(of: periodRaw) { reload() }
         .onChange(of: day) { reload() }
+        .onChange(of: recorder.trackedApps) { reload() }
     }
 
     private func reload() {
@@ -123,8 +124,8 @@ struct PanelView: View {
         let daySpans = store.spans(in: dayRange)
         rows = dayRows(daySpans, day: dayRange)
         rowsDayRange = dayRange
-        let nextUsageKey = (period: period, revision: store.revision)
-        if usageKey?.period != nextUsageKey.period || usageKey?.revision != nextUsageKey.revision {
+        let nextUsageKey = (period: period, start: range.lowerBound, revision: store.revision)
+        if usageKey?.period != nextUsageKey.period || usageKey?.start != nextUsageKey.start || usageKey?.revision != nextUsageKey.revision {
             usageKey = nextUsageKey
             usageTask?.cancel()
             usageTask = Task {
@@ -485,8 +486,6 @@ struct OtherProjectsCard: View {
     }
 }
 
-/// The project's breakdown for the period in two columns, agents and apps beside files, folders and pages,
-/// so it fits the panel without scrolling: glass cards scroll poorly.
 private let trackedAppsID = "\u{0}trackedApps"
 
 struct InstalledApp: Identifiable {
@@ -537,6 +536,7 @@ struct TrackedAppsCard: View {
 
     private func loadApps() -> [InstalledApp] {
         let fm = FileManager.default
+        // Intentionally excludes /System/Applications to keep the list focused on user-installed apps.
         let dirs = [
             URL(fileURLWithPath: "/Applications"),
             fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications"),
@@ -563,6 +563,8 @@ struct TrackedAppsCard: View {
     }
 }
 
+/// The project's breakdown for the period in two columns, agents and apps beside files, folders and pages,
+/// so it fits the panel without scrolling: glass cards scroll poorly.
 struct ProjectCard: View {
     let project: ProjectSummary
     let usage: UsageTotals?

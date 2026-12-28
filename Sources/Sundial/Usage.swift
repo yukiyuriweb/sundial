@@ -74,6 +74,7 @@ actor UsageAggregator {
 
     func summarize(in range: Range<Date>) -> UsageSummary {
         var summary = UsageSummary()
+        var activePaths: Set<String> = []
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser
 
@@ -83,7 +84,7 @@ actor UsageAggregator {
             for dir in projects {
                 guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey], options: .skipsHiddenFiles) else { continue }
                 for file in files where file.pathExtension == "jsonl" {
-                    let events = loadEvents(url: file, rangeStart: range.lowerBound) { self.parseClaudeFile(at: file) }
+                    let events = loadEvents(url: file, rangeStart: range.lowerBound, activePaths: &activePaths) { self.parseClaudeFile(at: file) }
                     for e in events where range.contains(e.timestamp) {
                         summary.add(tool: e.tool, project: e.project, UsageTotals(
                             inputTokens: e.inputTokens,
@@ -106,7 +107,7 @@ actor UsageAggregator {
                 let file = dir.appendingPathComponent(".system_generated/logs/transcript.jsonl")
                 guard fm.fileExists(atPath: file.path) else { continue }
                 let project = antigravitySessions[sessionId]
-                let events = loadEvents(url: file, rangeStart: range.lowerBound) { self.parseAntigravityFile(at: file, project: project) }
+                let events = loadEvents(url: file, rangeStart: range.lowerBound, activePaths: &activePaths) { self.parseAntigravityFile(at: file, project: project) }
                 for e in events where range.contains(e.timestamp) {
                     summary.add(tool: e.tool, project: project ?? e.project, UsageTotals(
                         inputTokens: e.inputTokens,
@@ -119,16 +120,19 @@ actor UsageAggregator {
             }
         }
 
+        // Drop entries for deleted files or files older than the requested range
+        cache = cache.filter { activePaths.contains($0.key) }
         return summary
     }
 
-    private func loadEvents(url: URL, rangeStart: Date, parse: () -> [UsageEvent]) -> [UsageEvent] {
+    private func loadEvents(url: URL, rangeStart: Date, activePaths: inout Set<String>, parse: () -> [UsageEvent]) -> [UsageEvent] {
         guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
               let modified = values.contentModificationDate,
               let size = values.fileSize else { return [] }
         // Files untouched since before the range cannot contain events inside it.
         guard modified >= rangeStart else { return [] }
         let key = url.path
+        activePaths.insert(key)
         let byteSize = UInt64(size)
         if let hit = cache[key], hit.modified == modified, hit.size == byteSize {
             return hit.events
@@ -165,7 +169,6 @@ actor UsageAggregator {
                   let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
                   let type = obj["type"] as? String,
                   let ts = parseDate(obj["timestamp"] as? String) else { continue }
-            let proj = project(forPath: obj["cwd"] as? String)
 
             if type == "assistant",
                let msg = obj["message"] as? [String: Any],
@@ -175,6 +178,7 @@ actor UsageAggregator {
                 let cacheRead = (usage["cache_read_input_tokens"] as? NSNumber)?.int64Value ?? 0
                 let output = (usage["output_tokens"] as? NSNumber)?.int64Value ?? 0
                 guard input + cacheCreate + cacheRead + output > 0 else { continue }
+                let proj = project(forPath: obj["cwd"] as? String)
                 let msgId = msg["id"] as? String ?? ""
                 let reqId = obj["requestId"] as? String ?? ""
                 let event = UsageEvent(
@@ -200,6 +204,7 @@ actor UsageAggregator {
                       let msg = obj["message"] as? [String: Any] {
                 let textLength = claudePromptLength(msg["content"])
                 if textLength > 0 {
+                    let proj = project(forPath: obj["cwd"] as? String)
                     promptEvents.append(UsageEvent(
                         timestamp: ts,
                         tool: "claude",
@@ -283,6 +288,7 @@ actor UsageAggregator {
             return [:]
         }
         defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, 2000)
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "SELECT session, project FROM agent_spans WHERE tool = 'antigravity' AND project IS NOT NULL ORDER BY end", -1, &stmt, nil) == SQLITE_OK else {
             return [:]
