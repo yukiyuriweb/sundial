@@ -121,10 +121,11 @@ final class Store: ObservableObject {
         }
     }
 
-    /// Credits the `interval` seconds up to `now` to project activity. It extends the latest span when that
-    /// span is the same activity and ended at the previous sample; otherwise it starts a new one.
-    func record(_ activity: Activity, at now: Date, interval: TimeInterval) {
-        guard let project = activity.project else {
+    /// Credits the `interval` seconds up to `now` to project activity, or to app-only activity when `trackApp`
+    /// is true. It extends the latest span when that span is the same activity and ended at the previous sample;
+    /// otherwise it starts a new one.
+    func record(_ activity: Activity, at now: Date, interval: TimeInterval, trackApp: Bool = false) {
+        guard activity.project != nil || trackApp else {
             last = nil
             return
         }
@@ -134,7 +135,7 @@ final class Store: ObservableObject {
             self.last?.end = t
         } else {
             run("INSERT INTO spans (start, end, bundle, app, project, detail) VALUES (?, ?, ?, ?, ?, ?)",
-                [t - interval, t, activity.bundle, activity.app, project, activity.detail])
+                [t - interval, t, activity.bundle, activity.app, activity.project, activity.detail])
             last = (sqlite3_last_insert_rowid(db), activity, t)
         }
         unshown = true
@@ -178,6 +179,30 @@ final class Store: ObservableObject {
                                bundle: text(2) ?? "", app: text(3) ?? "", project: project, detail: text(5)))
         }
         return result
+    }
+
+    /// Time spent in explicitly tracked apps (stored with project = NULL) overlapping the range
+    func appShares(in range: Range<Date>, bundles: Set<String>) -> [Share] {
+        guard !bundles.isEmpty else { return [] }
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, """
+            SELECT start, end, bundle, app FROM spans
+            WHERE end > ? AND start < ? AND project IS NULL ORDER BY start
+            """, -1, &stmt, nil) == SQLITE_OK else { return [] }
+        defer { sqlite3_finalize(stmt) }
+        bind(stmt, [range.lowerBound.timeIntervalSince1970, range.upperBound.timeIntervalSince1970])
+        func text(_ i: Int32) -> String? { sqlite3_column_text(stmt, i).map { String(cString: $0) } }
+        var totals: [String: (name: String, seconds: TimeInterval)] = [:]
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            guard let bundle = text(2), bundles.contains(bundle), let app = text(3) else { continue }
+            let start = max(Date(timeIntervalSince1970: sqlite3_column_double(stmt, 0)), range.lowerBound)
+            let end = min(Date(timeIntervalSince1970: sqlite3_column_double(stmt, 1)), range.upperBound)
+            let seconds = max(0, end.timeIntervalSince(start))
+            guard seconds > 0 else { continue }
+            totals[bundle, default: (app, 0)].seconds += seconds
+        }
+        return totals.map { Share(id: $0.key, name: $0.value.name, bundle: $0.key, seconds: $0.value.seconds) }
+            .sorted { ($0.seconds > $1.seconds) || ($0.seconds == $1.seconds && $0.name < $1.name) }
     }
 
     /// Agent turns on projects that overlap the range

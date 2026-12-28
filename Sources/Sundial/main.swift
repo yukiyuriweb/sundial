@@ -22,7 +22,6 @@ final class AppModel: ObservableObject {
         }
         showToday()
         registerAtLoginOnce()
-        if !recorder.hasAccessibility { recorder.requestAccessibility() }
     }
 
     /// Today's total as hours and minutes

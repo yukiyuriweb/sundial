@@ -16,9 +16,6 @@
 /* Recording */
 "Pause Recording" = "記録を一時停止";
 "Resume Recording" = "記録を再開";
-"Allow Accessibility" = "アクセシビリティを許可";
-"Allow Accessibility Access…" = "アクセシビリティへのアクセスを許可…";
-"Sundial needs Accessibility access to see which file CotEditor and Markdown Preview have open." = "CotEditor や Markdown Preview で開いているファイルを知るには、アクセシビリティへのアクセスが必要です。";
 
 /* Menu bar */
 "Open Sundial" = "Sundial を開く";
@@ -74,7 +71,6 @@
 "7 Days" = "7 日間";
 "30 Days" = "30 日間";
 "Recording Paused" = "記録を一時停止中";
-"Accessibility access needed" = "アクセシビリティへのアクセスが必要です";
 "More" = "その他";
 "Back" = "戻る";
 "^[%lld project](inflect: true)" = "%lld 件のプロジェクト";
@@ -91,3 +87,17 @@
 "usually %@" = "ふだん %@";
 "%@: ^[%lld switch](inflect: true)" = "%1$@：%2$lld 回の切り替え";
 "Switches between projects, with time outside any project left out. Frequent, short back-and-forth wears on attention." = "プロジェクト同士の切り替えです（プロジェクトの外の時間は数えません）。短い間隔で行ったり来たりするほど、注意力を消耗します。";
+
+/* AI Usage */
+"AI Usage" = "AI 利用量";
+"Tokens" = "トークン";
+"Input" = "入力";
+"Cached" = "キャッシュ";
+"Output" = "出力";
+"Prompts" = "プロンプト";
+"Avg Length" = "平均文字数";
+
+/* Tracked Apps */
+"Tracked Apps…" = "記録するアプリ…";
+"Tracked Apps" = "記録するアプリ";
+"Selected apps are counted as app time, separately from projects." = "選んだアプリは、プロジェクトとは別枠でアプリの利用時間として記録されます。";

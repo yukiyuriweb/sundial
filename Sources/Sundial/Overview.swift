@@ -114,7 +114,9 @@ func timelineRange(_ rows: [DayRow], day: Range<Date>) -> Range<Date> {
     let start = calendar.dateInterval(of: .hour, for: first.addingTimeInterval(-3600))!.start
     let end = last.addingTimeInterval(3600)
     let endHour = calendar.dateInterval(of: .hour, for: end)!
-    return max(start, day.lowerBound)..<min(end == endHour.start ? end : endHour.end, day.upperBound)
+    let lower = max(start, day.lowerBound)
+    let upper = min(end == endHour.start ? end : endHour.end, day.upperBound)
+    return lower < upper ? lower..<upper : day
 }
 
 /// Gridline times across the range, every hour, two or three depending on its length. They step by elapsed
