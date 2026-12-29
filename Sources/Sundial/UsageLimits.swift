@@ -181,7 +181,7 @@ enum AntigravityUsage {
             while process.isRunning && ProcessInfo.processInfo.systemUptime < deadline {
                 usleep(10_000)
             }
-            if !process.isRunning, process.terminationStatus != 0 { return nil }
+            guard !process.isRunning, process.terminationStatus == 0 else { return nil }
             return parse(data)
         } catch {
             return nil

@@ -47,7 +47,9 @@ final class AppModel: ObservableObject {
         guard !isRefreshingUsageLimits else { return }
         isRefreshingUsageLimits = true
         Task {
-            antigravityUsage = await Task.detached(priority: .utility) { AntigravityUsage.load() }.value
+            if let snapshot = await Task.detached(priority: .utility) { AntigravityUsage.load() }.value {
+                antigravityUsage = snapshot
+            }
             isRefreshingUsageLimits = false
         }
     }

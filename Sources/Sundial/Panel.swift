@@ -142,10 +142,11 @@ struct PanelView: View {
             usageKey = nextUsageKey
             usageTask?.cancel()
             model.isRefreshingAIUsage = true
+            let targetPeriod = period
             usageTask = Task {
                 let result = await UsageAggregator.shared.summarize(in: range)
                 if !Task.isCancelled {
-                    model.storeUsage(result, for: period)
+                    model.storeUsage(result, for: targetPeriod)
                     model.isRefreshingAIUsage = false
                 }
             }
