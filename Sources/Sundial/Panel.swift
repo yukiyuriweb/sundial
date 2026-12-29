@@ -372,7 +372,7 @@ struct PanelView: View {
                 if model.isRefreshingAIUsage {
                     ProgressView()
                         .controlSize(.small)
-                        .accessibilityLabel("Refreshing Usage")
+                        .accessibilityLabel("Refreshing AI Usage")
                 }
                 if let updatedAt = usageEntry?.updatedAt {
                     Text("Received \(shortUsageTime(updatedAt, now: .now))")

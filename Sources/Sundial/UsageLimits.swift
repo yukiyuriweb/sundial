@@ -174,7 +174,16 @@ enum AntigravityUsage {
             try process.run()
             defer {
                 try? reader.close()
-                if process.isRunning { process.terminate() }
+                if process.isRunning {
+                    process.terminate()
+                    let killDeadline = ProcessInfo.processInfo.systemUptime + 0.5
+                    while process.isRunning && ProcessInfo.processInfo.systemUptime < killDeadline {
+                        usleep(10_000)
+                    }
+                    if process.isRunning {
+                        kill(process.processIdentifier, SIGKILL)
+                    }
+                }
             }
             let deadline = ProcessInfo.processInfo.systemUptime + timeout
             guard let data = readOutput(reader: reader, deadline: deadline) else { return nil }

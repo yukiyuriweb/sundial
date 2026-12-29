@@ -102,6 +102,7 @@
 
 /* AI Usage */
 "AI Usage" = "AI 利用量";
+"Refreshing AI Usage" = "AI 利用量を更新中";
 "Tokens" = "トークン";
 "Input" = "入力";
 "Cached" = "キャッシュ";
