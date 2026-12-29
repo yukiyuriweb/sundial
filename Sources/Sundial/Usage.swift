@@ -2,7 +2,7 @@ import Foundation
 import SQLite3
 
 /// Token and prompt counts read from local coding agent session logs.
-struct UsageTotals: Sendable {
+struct UsageTotals: Codable, Sendable, Equatable {
     var inputTokens: Int64 = 0
     var cachedTokens: Int64 = 0
     var outputTokens: Int64 = 0
@@ -22,7 +22,7 @@ struct UsageTotals: Sendable {
     }
 }
 
-struct UsageSummary: Sendable {
+struct UsageSummary: Codable, Sendable, Equatable {
     var total = UsageTotals()
     var byTool: [String: UsageTotals] = [:]
     var byProject: [String: UsageTotals] = [:]
@@ -300,6 +300,30 @@ actor UsageAggregator {
             map[String(cString: s)] = String(cString: p)
         }
         return map
+    }
+}
+
+enum UsageSummaryCache {
+    struct Entry: Codable, Sendable {
+        let summary: UsageSummary
+        let updatedAt: Date
+    }
+
+    static let file = FileManager.default.homeDirectoryForCurrentUser
+        .appending(path: "Library/Caches/local.sundial/ai-usage-summary.json")
+
+    static func load() -> [String: Entry] {
+        guard let data = try? Data(contentsOf: file) else { return [:] }
+        if let cached = try? JSONDecoder().decode([String: Entry].self, from: data) {
+            return cached
+        }
+        return [:]
+    }
+
+    static func save(_ entries: [String: Entry]) {
+        guard let data = try? JSONEncoder().encode(entries) else { return }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: file, options: .atomic)
     }
 }
 

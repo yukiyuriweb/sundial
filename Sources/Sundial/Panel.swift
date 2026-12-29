@@ -17,7 +17,8 @@ struct PanelView: View {
     @State private var appShares: [Share] = []
     @State private var rows: [DayRow] = []
     @State private var rowsDayRange: Range<Date>?
-    @State private var usage: UsageSummary?
+    private var usageEntry: UsageSummaryCache.Entry? { model.aiUsage[period.rawValue] }
+    private var usage: UsageSummary? { usageEntry?.summary }
     @State private var usageKey: (period: Period, start: Date, revision: Int)?
     @State private var usageTask: Task<Void, Never>?
     @State private var switches: SwitchStats?
@@ -44,7 +45,10 @@ struct PanelView: View {
     private var dayRange: Range<Date> { day..<Calendar.current.date(byAdding: .day, value: 1, to: day)! }
     /// Tall enough for everything, but never past the screen
     private var maxScrollHeight: CGFloat { (screenHeight ?? NSScreen.main?.visibleFrame.height ?? 800) - 120 }
-    /// The height of the screen the panel opened on, which may not be the main one
+    /// Wide enough to lay cards out comfortably without exceeding the screen
+    private var panelWidth: CGFloat { min(920, max(700, (screenWidth ?? NSScreen.main?.visibleFrame.width ?? 1440) - 80)) }
+    /// The size of the screen the panel opened on, which may not be the main one
+    @State private var screenWidth: CGFloat?
     @State private var screenHeight: CGFloat?
     @State private var wasVisible = false
 
@@ -60,25 +64,33 @@ struct PanelView: View {
                         } else if let selected, let project = summaries.first(where: { $0.id == selected }) {
                             ProjectCard(project: project, usage: usage?.byProject[project.id], period: period) { path.removeLast() }
                         } else {
-                            headerCard
                             if let usage, !usage.total.isEmpty {
-                                usageCard(usage)
+                                HStack(alignment: .top, spacing: 10) {
+                                    headerCard(compact: true)
+                                    usageCard(usage)
+                                }
+                                .fixedSize(horizontal: false, vertical: true)
+                            } else {
+                                headerCard(compact: false)
                             }
+                            UsageLimitsCard()
                             // With none of your own time, projects only agents worked on still open from here
                             if let data, data.shares.isEmpty, otherProjects.isEmpty {
-                                ContentUnavailableView("No Activity", systemImage: "sun.max",
-                                                       description: Text(recorder.paused ? "Recording is paused." : "Time you spend on projects shows up here."))
-                                    .card()
+                                if appShares.isEmpty {
+                                    ContentUnavailableView("No Activity", systemImage: "sun.max",
+                                                           description: Text(recorder.paused ? "Recording is paused." : "Time you spend on projects shows up here."))
+                                        .card()
+                                } else {
+                                    appsCard(appShares)
+                                }
                             } else if let data {
-                                // Side by side, stretched to the taller one; no trends when no project had your time
+                                // Three columns side by side, stretched to the tallest one
                                 HStack(alignment: .top, spacing: 10) {
                                     sharesCard(data)
                                     if !data.trends.isEmpty { trendsCard(data) }
+                                    if !appShares.isEmpty { appsCard(appShares) }
                                 }
                                 .fixedSize(horizontal: false, vertical: true)
-                            }
-                            if !appShares.isEmpty {
-                                appsCard(appShares)
                             }
                             dayCard
                         }
@@ -92,14 +104,15 @@ struct PanelView: View {
             }
         }
         .padding(12)
-        .frame(width: 700)
+        .frame(width: panelWidth)
         // onAppear and onDisappear don't come every time a menu bar panel opens and closes, so the panel
         // window's own visibility tells.
-        .background(WindowVisibility { visible, height in
+        .background(WindowVisibility { visible, width, height in
             model.panelOpen = visible
             // Only when the panel opens, not when it is seen again (after the display wakes, say): start from
             // today's overview
             if visible, !wasVisible {
+                screenWidth = width
                 screenHeight = height
                 day = Calendar.current.startOfDay(for: Date())
                 path = []
@@ -128,10 +141,13 @@ struct PanelView: View {
         if usageKey?.period != nextUsageKey.period || usageKey?.start != nextUsageKey.start || usageKey?.revision != nextUsageKey.revision {
             usageKey = nextUsageKey
             usageTask?.cancel()
+            model.isRefreshingAIUsage = true
+            let targetPeriod = period
             usageTask = Task {
                 let result = await UsageAggregator.shared.summarize(in: range)
                 if !Task.isCancelled {
-                    usage = result
+                    model.storeUsage(result, for: targetPeriod)
+                    model.isRefreshingAIUsage = false
                 }
             }
         }
@@ -157,18 +173,31 @@ struct PanelView: View {
 
     // MARK: Header
 
-    private var headerCard: some View {
-        HStack(alignment: .top, spacing: 12) {
+    private func headerCard(compact: Bool) -> some View {
+        Group {
             if let data {
-                figure("Total", formatDuration(data.total))
-                figure("Today", formatDuration(data.today))
-                figure("Daily Average", formatDuration(data.dailyAverage))
-                figure("Most Active Day",
-                       data.busiest.map { $0.day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) } ?? "–",
-                       detail: data.busiest.map { formatDuration($0.seconds) })
+                if compact {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .leading), count: 2), alignment: .leading, spacing: 10) {
+                        figure("Total", formatDuration(data.total))
+                        figure("Today", formatDuration(data.today))
+                        figure("Daily Average", formatDuration(data.dailyAverage))
+                        figure("Most Active Day",
+                               data.busiest.map { $0.day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) } ?? "–",
+                               detail: data.busiest.map { formatDuration($0.seconds) })
+                    }
+                } else {
+                    HStack(alignment: .top, spacing: 12) {
+                        figure("Total", formatDuration(data.total))
+                        figure("Today", formatDuration(data.today))
+                        figure("Daily Average", formatDuration(data.dailyAverage))
+                        figure("Most Active Day",
+                               data.busiest.map { $0.day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) } ?? "–",
+                               detail: data.busiest.map { formatDuration($0.seconds) })
+                    }
+                }
             }
         }
-        .card()
+        .card(fill: compact)
     }
 
     private func figure(_ label: LocalizedStringKey, _ value: String, detail: String? = nil) -> some View {
@@ -185,47 +214,44 @@ struct PanelView: View {
     /// Ranked horizontal bars on one baseline, largest first; a click opens the project
     private func sharesCard(_ data: OverviewData) -> some View {
         let longest = data.shares.map(\.seconds).max() ?? 1
-        // As wide as the longest name shown, so none is cut short, within a limit that leaves room for the bars
-        let names = data.shares.map(\.name) + [String(localized: "Other Projects")]
-        let font = NSFont.preferredFont(forTextStyle: .callout)
-        let nameWidth = min(130, ceil(names.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 80))
         return VStack(alignment: .leading, spacing: 6) {
             Text("Projects").font(.headline)
             ForEach(data.shares) { share in
                 // "Other Projects" opens the list of the projects in it
                 HoverRow(enabled: true) { path.append(share.id) } content: {
-                    HStack(spacing: 10) {
-                        Text(share.name)
-                            .foregroundStyle(share.muted ? .secondary : .primary)
-                            .lineLimit(1)
-                            .frame(width: nameWidth, alignment: .trailing)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(share.name)
+                                .foregroundStyle(share.muted ? .secondary : .primary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 4)
+                            Text(verbatim: "\(formatDuration(share.seconds)) · \(Int((share.seconds / max(data.total, 1) * 100).rounded()))%")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                        }
                         GeometryReader { geo in
-                            UnevenRoundedRectangle(bottomTrailingRadius: 4, topTrailingRadius: 4)
+                            UnevenRoundedRectangle(bottomTrailingRadius: 3, topTrailingRadius: 3)
                                 .fill(share.muted ? mutedColor : palette[share.id] ?? mutedColor)
                                 .frame(width: max(2, geo.size.width * share.seconds / longest))
                                 .frame(maxHeight: .infinity, alignment: .center)
                         }
-                        .frame(height: 12)
-                        Text(verbatim: "\(formatDuration(share.seconds)) · \(Int((share.seconds / max(data.total, 1) * 100).rounded()))%")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .frame(width: 104, alignment: .trailing)
+                        .frame(height: 6)
                     }
                 }
             }
             // Projects only agents worked on have no time of their own to fold into a row
             if !data.shares.contains(where: { $0.id == otherProjectsID }), !otherProjects.isEmpty {
                 HoverRow(enabled: true) { path.append(otherProjectsID) } content: {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 6) {
                         Text("Other Projects")
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
-                            .frame(width: nameWidth, alignment: .trailing)
                         Spacer()
                         Text("^[\(otherProjects.count) project](inflect: true)")
-                            .font(.subheadline)
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -242,7 +268,7 @@ struct PanelView: View {
         let peak = data.trends.flatMap(\.daily).map(\.seconds).max() ?? 0
         return VStack(alignment: .leading, spacing: 8) {
             Text("Trends").font(.headline)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 2), alignment: .leading, spacing: 10) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 2), alignment: .leading, spacing: 10) {
                 ForEach(data.trends) { trend in
                     TrendCell(trend: trend, color: palette[trend.id] ?? mutedColor, peakHours: max(peak / 3600, 0.25), period: period)
                 }
@@ -340,8 +366,23 @@ struct PanelView: View {
         let total = usage.total
         let tools = usage.byTool.sorted { $0.value.totalTokens > $1.value.totalTokens }
         return VStack(alignment: .leading, spacing: 8) {
-            Text("AI Usage").font(.headline)
-            HStack(alignment: .top, spacing: 24) {
+            HStack(spacing: 6) {
+                Text("AI Usage").font(.headline)
+                Spacer()
+                if model.isRefreshingAIUsage {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel("Refreshing AI Usage")
+                }
+                if let updatedAt = usageEntry?.updatedAt {
+                    Text("Received \(shortUsageTime(updatedAt, now: .now))")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .help(Text("Received \(updatedAt.formatted(date: .abbreviated, time: .standard))"))
+                }
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .leading), count: 3), alignment: .leading, spacing: 8) {
                 figure("Tokens", formatTokens(total.totalTokens))
                 figure("Input", formatTokens(total.inputTokens))
                 figure("Cached", formatTokens(total.cachedTokens))
@@ -350,21 +391,21 @@ struct PanelView: View {
                 if total.prompts > 0 {
                     figure("Avg Length", total.avgPromptLength.formatted(.number))
                 }
-                Spacer(minLength: 0)
             }
             if !tools.isEmpty {
-                HStack(spacing: 14) {
+                HStack(spacing: 12) {
                     ForEach(tools, id: \.key) { tool, t in
                         Text("\(agentName(tool)): \(formatTokens(t.totalTokens)) (\(t.prompts.formatted(.number)))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
+                            .lineLimit(1)
                     }
-                    Spacer()
+                    Spacer(minLength: 0)
                 }
             }
         }
-        .card()
+        .card(fill: true)
     }
 
     private func appsCard(_ shares: [Share]) -> some View {
@@ -383,7 +424,7 @@ struct PanelView: View {
                 }
             }
         }
-        .card()
+        .card(fill: true)
     }
 
     private func switchFigure(_ label: LocalizedStringKey, _ value: String, usual: String? = nil) -> some View {
@@ -690,17 +731,17 @@ extension View {
 
 /// Reports whether the window holding it is on screen, from the window's occlusion state
 struct WindowVisibility: NSViewRepresentable {
-    /// Whether the window is visible, and the visible height of its screen
-    let onChange: @MainActor (Bool, CGFloat?) -> Void
+    /// Whether the window is visible, and the visible size of its screen
+    let onChange: @MainActor (Bool, CGFloat?, CGFloat?) -> Void
 
     func makeNSView(context: Context) -> Tracker { Tracker(onChange: onChange) }
     func updateNSView(_ view: Tracker, context: Context) { view.onChange = onChange }
 
     final class Tracker: NSView {
-        var onChange: @MainActor (Bool, CGFloat?) -> Void
+        var onChange: @MainActor (Bool, CGFloat?, CGFloat?) -> Void
         private var observer: NSObjectProtocol?
 
-        init(onChange: @escaping @MainActor (Bool, CGFloat?) -> Void) {
+        init(onChange: @escaping @MainActor (Bool, CGFloat?, CGFloat?) -> Void) {
             self.onChange = onChange
             super.init(frame: .zero)
         }
@@ -731,7 +772,7 @@ struct WindowVisibility: NSViewRepresentable {
                 guard let self else { return }
                 // Use window.isVisible rather than occlusionState alone, so dismissing a Menu inside the panel
                 // doesn't briefly report the panel as closed and reset navigation back to the overview.
-                onChange(window?.isVisible == true, window?.screen?.visibleFrame.height)
+                onChange(window?.isVisible == true, window?.screen?.visibleFrame.width, window?.screen?.visibleFrame.height)
             }
         }
     }

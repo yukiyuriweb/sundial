@@ -88,8 +88,21 @@
 "%@: ^[%lld switch](inflect: true)" = "%1$@：%2$lld 回の切り替え";
 "Switches between projects, with time outside any project left out. Frequent, short back-and-forth wears on attention." = "プロジェクト同士の切り替えです（プロジェクトの外の時間は数えません）。短い間隔で行ったり来たりするほど、注意力を消耗します。";
 
+/* Usage limits */
+"Usage Limits" = "利用枠";
+"Refresh Usage" = "利用枠を更新";
+"Refreshing Usage" = "利用枠を更新中";
+"Claude Code Setup" = "Claude Code の連携設定";
+"5h left" = "5時間残り";
+"Weekly left" = "週間残り";
+"Received %@" = "受信 %@";
+"Resets %@" = "リセット %@";
+"Copy Claude Code Usage Command" = "Claude Code の残量取得コマンドをコピー";
+"Copy Claude Code Usage Pipe" = "既存のステータスラインに追加するコマンドをコピー";
+
 /* AI Usage */
 "AI Usage" = "AI 利用量";
+"Refreshing AI Usage" = "AI 利用量を更新中";
 "Tokens" = "トークン";
 "Input" = "入力";
 "Cached" = "キャッシュ";

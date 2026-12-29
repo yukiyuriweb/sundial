@@ -8,9 +8,19 @@ final class AppModel: ObservableObject {
     let store = Store()
     let recorder: Recorder
     @Published private(set) var today = ""
+    @Published private(set) var claudeUsage: UsageSnapshot?
+    @Published private(set) var antigravityUsage: AntigravityUsageSnapshot?
+    @Published private(set) var isRefreshingUsageLimits = false
+    @Published private(set) var aiUsage: [String: UsageSummaryCache.Entry] = [:]
+    @Published var isRefreshingAIUsage = false
     /// Views reload only while the panel is open
     var panelOpen = false {
-        didSet { if panelOpen { store.noteChanges() } }
+        didSet {
+            if panelOpen {
+                store.noteChanges()
+                if !oldValue { reloadUsageLimits() }
+            }
+        }
     }
 
     init() {
@@ -21,7 +31,28 @@ final class AppModel: ObservableObject {
             showToday()
         }
         showToday()
+        claudeUsage = ClaudeUsage.load()
+        aiUsage = UsageSummaryCache.load()
         registerAtLoginOnce()
+    }
+
+    func storeUsage(_ summary: UsageSummary, for period: Period) {
+        let entry = UsageSummaryCache.Entry(summary: summary, updatedAt: .now)
+        aiUsage[period.rawValue] = entry
+        UsageSummaryCache.save(aiUsage)
+    }
+
+    func reloadUsageLimits() {
+        claudeUsage = ClaudeUsage.load()
+        guard !isRefreshingUsageLimits else { return }
+        isRefreshingUsageLimits = true
+        Task {
+            let snapshot = await Task.detached(priority: .utility) { AntigravityUsage.load() }.value
+            if let snapshot {
+                antigravityUsage = snapshot
+            }
+            isRefreshingUsageLimits = false
+        }
     }
 
     /// Today's total as hours and minutes
@@ -97,7 +128,15 @@ struct MenuBarLabel: View {
     }
 }
 
-// A hook command: never start the app from here, even when the tool name is missing.
+// CLI modes: never start the app from here.
+if CommandLine.arguments.dropFirst().first == "--record-claude-usage" {
+    let input = FileHandle.standardInput.readDataToEndOfFile()
+    try? ClaudeUsage.record(input)
+    if CommandLine.arguments.dropFirst(2).first == "--passthrough" {
+        try? FileHandle.standardOutput.write(contentsOf: input)
+    }
+    exit(0)
+}
 if CommandLine.arguments.count >= 2, CommandLine.arguments[1] == "agent" {
     if CommandLine.arguments.count >= 3 {
         runAgentHook(tool: CommandLine.arguments[2])
