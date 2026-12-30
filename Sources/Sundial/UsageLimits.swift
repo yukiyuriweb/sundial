@@ -252,15 +252,14 @@ struct UsageLimitsCard: View {
             }
 
             TimelineView(.periodic(from: .now, by: 15)) { context in
-                HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 12) {
                     claudeSection(now: context.date)
                     Divider()
                     antigravitySection(now: context.date)
                 }
-                .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .card()
+        .card(fill: true)
     }
 
     private func claudeSection(now: Date) -> some View {
@@ -296,7 +295,11 @@ struct UsageLimitsCard: View {
                     .help("Claude Code Setup")
                 }
             }
-            UsageRingPair(snapshot: model.claudeUsage, color: .orange, now: now)
+            // Half the width, so its rings sit right above Antigravity's first pair
+            HStack(alignment: .top, spacing: 12) {
+                UsageRingPair(snapshot: model.claudeUsage, color: .orange, now: now)
+                Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
@@ -334,7 +337,7 @@ struct UsageLimitsCard: View {
                 .frame(maxWidth: .infinity)
             }
         }
-        .frame(maxWidth: 540, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     private func toolBadge(symbol: String, color: Color) -> some View {
