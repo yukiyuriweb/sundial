@@ -2,7 +2,7 @@ import ServiceManagement
 import SwiftUI
 
 /// The menu bar panel: the overview for the last 7 or 30 days in glass cards, as in MemoryLens, laid out as a
-/// grid so it fits without scrolling: figures across the top, project shares beside the trends, and the day
+/// grid so it fits without scrolling: figures beside the usage limits at the top, project shares beside the trends, and the day
 /// timeline across the bottom. It is no wider than half a small screen: the panel hangs from the menu bar item
 /// and, where it doesn't fit to the right, grows to the left, and the system doesn't pull it back on screen. Clicking a project switches the panel to its breakdown by agent, app and file.
 struct PanelView: View {
@@ -64,16 +64,15 @@ struct PanelView: View {
                         } else if let selected, let project = summaries.first(where: { $0.id == selected }) {
                             ProjectCard(project: project, usage: usage?.byProject[project.id], period: period) { path.removeLast() }
                         } else {
-                            if let usage, !usage.total.isEmpty {
-                                HStack(alignment: .top, spacing: 10) {
-                                    headerCard(compact: true)
-                                    usageCard(usage)
+                            // Figures stacked on the left, the limits beside them, both columns equally tall
+                            HStack(alignment: .top, spacing: 10) {
+                                VStack(spacing: 10) {
+                                    headerCard
+                                    if let usage, !usage.total.isEmpty { usageCard(usage) }
                                 }
-                                .fixedSize(horizontal: false, vertical: true)
-                            } else {
-                                headerCard(compact: false)
+                                UsageLimitsCard()
                             }
-                            UsageLimitsCard()
+                            .fixedSize(horizontal: false, vertical: true)
                             // With none of your own time, projects only agents worked on still open from here
                             if let data, data.shares.isEmpty, otherProjects.isEmpty {
                                 if appShares.isEmpty {
@@ -173,31 +172,20 @@ struct PanelView: View {
 
     // MARK: Header
 
-    private func headerCard(compact: Bool) -> some View {
+    private var headerCard: some View {
         Group {
             if let data {
-                if compact {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .leading), count: 2), alignment: .leading, spacing: 10) {
-                        figure("Total", formatDuration(data.total))
-                        figure("Today", formatDuration(data.today))
-                        figure("Daily Average", formatDuration(data.dailyAverage))
-                        figure("Most Active Day",
-                               data.busiest.map { $0.day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) } ?? "–",
-                               detail: data.busiest.map { formatDuration($0.seconds) })
-                    }
-                } else {
-                    HStack(alignment: .top, spacing: 12) {
-                        figure("Total", formatDuration(data.total))
-                        figure("Today", formatDuration(data.today))
-                        figure("Daily Average", formatDuration(data.dailyAverage))
-                        figure("Most Active Day",
-                               data.busiest.map { $0.day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) } ?? "–",
-                               detail: data.busiest.map { formatDuration($0.seconds) })
-                    }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .topLeading), count: 2), alignment: .leading, spacing: 10) {
+                    figure("Total", formatDuration(data.total))
+                    figure("Today", formatDuration(data.today))
+                    figure("Daily Average", formatDuration(data.dailyAverage))
+                    figure("Most Active Day",
+                           data.busiest.map { $0.day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) } ?? "–",
+                           detail: data.busiest.map { formatDuration($0.seconds) })
                 }
             }
         }
-        .card(fill: compact)
+        .card(fill: true)
     }
 
     private func figure(_ label: LocalizedStringKey, _ value: String, detail: String? = nil) -> some View {
@@ -352,7 +340,7 @@ struct PanelView: View {
     private func switchFigures(_ stats: SwitchStats) -> some View {
         HStack(alignment: .top, spacing: 20) {
             switchFigure("Switches", stats.perHour.map { String(localized: "\($0.formatted(.number.precision(.fractionLength(1)))) / hour") } ?? "–",
-                         usual: usualRate.map { String(localized: "usually \($0.formatted(.number.precision(.fractionLength(1)))))") })
+                         usual: usualRate.map { String(localized: "usually \($0.formatted(.number.precision(.fractionLength(1))))") })
             switchFigure("Median Stay", stats.medianVisit.map {
                 Duration.seconds($0).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 2))
             } ?? "–")
