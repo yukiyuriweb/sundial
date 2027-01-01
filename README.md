@@ -58,6 +58,12 @@ The tool name (`claude`, `codex`, `antigravity`) is what Sundial shows. A prompt
 
 Everything is kept in `~/Library/Application Support/Sundial/sundial.sqlite` and never leaves your Mac.
 
+## Usage limits
+
+The panel shows how much of Claude Code's and Antigravity's limits is left. Sundial asks the `claude` and `agy` command line tools, without a model call, when the panel opens (Claude Code at most every five minutes) and when you click Refresh. If Claude Code can't answer, such as when its server has been asked too often, the last values stay, with the time they were received.
+
+Terminal sessions of Claude Code can also pass on their limits as you work, through the status line: copy the command from the ⋯ menu beside Claude Code in the panel into `statusLine` in `~/.claude/settings.json`. The Claude desktop app runs no status line.
+
 ## Requirements
 
 - macOS 27 or later

@@ -65,8 +65,62 @@ enum ClaudeUsage {
     static func record(_ input: Data, to file: URL = cache) throws {
         let limits = try JSONDecoder().decode(StatusLine.self, from: input).rate_limits
         guard let snapshot = UsageSnapshot(fiveHour: limits?.five_hour?.usage, weekly: limits?.seven_day?.usage) else { return }
+        try save(snapshot, to: file)
+    }
+
+    static func save(_ snapshot: UsageSnapshot, to file: URL = cache) throws {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(snapshot).write(to: file, options: .atomic)
+    }
+
+    // MARK: Asking the CLI
+
+    /// One line of the CLI's stream-json output; only the answer to get_usage has limits
+    private struct Reply: Decodable {
+        struct Outer: Decodable {
+            struct Inner: Decodable {
+                struct Limits: Decodable {
+                    struct Window: Decodable {
+                        let utilization: Double?
+                        let resets_at: String?
+
+                        var usage: UsageWindow? {
+                            UsageWindow(usedPercent: utilization, resetEpoch: parseResetTime(resets_at)?.timeIntervalSince1970)
+                        }
+                    }
+
+                    let five_hour: Window?
+                    let seven_day: Window?
+                }
+
+                let rate_limits: Limits?
+            }
+
+            let response: Inner?
+        }
+
+        let type: String
+        let response: Outer?
+    }
+
+    static func parseReply(_ data: Data) -> UsageSnapshot? {
+        for line in data.split(separator: UInt8(ascii: "\n")) {
+            guard let reply = try? JSONDecoder().decode(Reply.self, from: Data(line)), reply.type == "control_response",
+                  let limits = reply.response?.response?.rate_limits else { continue }
+            return UsageSnapshot(fiveHour: limits.five_hour?.usage, weekly: limits.seven_day?.usage)
+        }
+        return nil
+    }
+
+    /// Asks Claude Code for the limits, without a model call. Only terminal sessions run the status line, so
+    /// this is what keeps the card current while you work in the Claude desktop app. Safe mode keeps hooks
+    /// (Sundial's own among them) and MCP servers from starting. Returns nil when the limits can't be had,
+    /// such as when the server has been asked too often.
+    static func fetch(timeout: TimeInterval = 20) -> UsageSnapshot? {
+        let request = #"{"type":"control_request","request_id":"sundial","request":{"subtype":"get_usage"}}"# + "\n"
+        return runTool("claude", ["-p", "--safe-mode", "--no-session-persistence", "--verbose",
+                                  "--input-format", "stream-json", "--output-format", "stream-json"],
+                       input: Data(request.utf8), timeout: timeout).flatMap(parseReply)
     }
 }
 
@@ -160,69 +214,82 @@ enum AntigravityUsage {
     }
 
     static func load(timeout: TimeInterval = 15) -> AntigravityUsageSnapshot? {
-        // A login shell finds agy on the terminal PATH, preferring ~/.local/bin where agy installs updates.
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = ["-lc", "export PATH=\"$HOME/.local/bin:$PATH\"; exec agy \"$@\"", "sundial", "usage", "--json"]
-        let output = Pipe()
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        let reader = output.fileHandleForReading
+        runTool("agy", ["usage", "--json"], timeout: timeout).flatMap(parse)
+    }
+}
 
-        do {
-            try process.run()
-            defer {
-                try? reader.close()
+/// Runs a command line tool and returns its output, or nil if it fails or takes too long. A login shell finds
+/// it on the terminal PATH, preferring ~/.local/bin where agy and claude install updates.
+private func runTool(_ name: String, _ arguments: [String], input: Data? = nil, timeout: TimeInterval) -> Data? {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+    process.arguments = ["-lc", "export PATH=\"$HOME/.local/bin:$PATH\"; exec \"$0\" \"$@\"", name] + arguments
+    let output = Pipe()
+    let inputPipe = input.map { _ in Pipe() }
+    process.standardInput = inputPipe ?? FileHandle.nullDevice
+    process.standardOutput = output
+    process.standardError = FileHandle.nullDevice
+    let reader = output.fileHandleForReading
+
+    do {
+        try process.run()
+        if let input, let inputPipe {
+            // A tool that is missing or quits early closes its end: get an error for that, not a fatal SIGPIPE
+            let writer = inputPipe.fileHandleForWriting
+            _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
+            try? writer.write(contentsOf: input)
+            try? writer.close()
+        }
+        defer {
+            try? reader.close()
+            if process.isRunning {
+                process.terminate()
+                let killDeadline = ProcessInfo.processInfo.systemUptime + 0.5
+                while process.isRunning && ProcessInfo.processInfo.systemUptime < killDeadline {
+                    usleep(10_000)
+                }
                 if process.isRunning {
-                    process.terminate()
-                    let killDeadline = ProcessInfo.processInfo.systemUptime + 0.5
-                    while process.isRunning && ProcessInfo.processInfo.systemUptime < killDeadline {
-                        usleep(10_000)
-                    }
-                    if process.isRunning {
-                        kill(process.processIdentifier, SIGKILL)
-                    }
+                    kill(process.processIdentifier, SIGKILL)
                 }
             }
-            let deadline = ProcessInfo.processInfo.systemUptime + timeout
-            guard let data = readOutput(reader: reader, deadline: deadline) else { return nil }
-            while process.isRunning && ProcessInfo.processInfo.systemUptime < deadline {
-                usleep(10_000)
-            }
-            guard !process.isRunning, process.terminationStatus == 0 else { return nil }
-            return parse(data)
-        } catch {
-            return nil
         }
-    }
-
-    private static func readOutput(reader: FileHandle, deadline: TimeInterval) -> Data? {
-        var data = Data()
-        var chunk = [UInt8](repeating: 0, count: 8192)
-        while true {
-            let remaining = deadline - ProcessInfo.processInfo.systemUptime
-            guard remaining > 0 else { return nil }
-            var descriptor = pollfd(fd: reader.fileDescriptor, events: Int16(POLLIN), revents: 0)
-            let ready = poll(&descriptor, 1, Int32(ceil(remaining * 1000)))
-            if ready < 0 && errno == EINTR { continue }
-            guard ready > 0 else { return nil }
-            let count = chunk.withUnsafeMutableBytes { read(reader.fileDescriptor, $0.baseAddress, $0.count) }
-            if count < 0 && errno == EINTR { continue }
-            if count == 0 { return data }
-            guard count > 0 else { return nil }
-            data.append(contentsOf: chunk.prefix(count))
-            guard data.count <= 1_048_576 else { return nil }
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        guard let data = readOutput(reader: reader, deadline: deadline) else { return nil }
+        while process.isRunning && ProcessInfo.processInfo.systemUptime < deadline {
+            usleep(10_000)
         }
+        guard !process.isRunning, process.terminationStatus == 0 else { return nil }
+        return data
+    } catch {
+        return nil
     }
+}
 
-    private static func parseResetTime(_ value: String?) -> Date? {
-        guard let value, !value.isEmpty else { return nil }
-        let date = (try? Date(value, strategy: .iso8601))
-            ?? (try? Date(value, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
-        guard let date, date.timeIntervalSince1970 > 0 else { return nil }
-        return date
+private func readOutput(reader: FileHandle, deadline: TimeInterval) -> Data? {
+    var data = Data()
+    var chunk = [UInt8](repeating: 0, count: 8192)
+    while true {
+        let remaining = deadline - ProcessInfo.processInfo.systemUptime
+        guard remaining > 0 else { return nil }
+        var descriptor = pollfd(fd: reader.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        let ready = poll(&descriptor, 1, Int32(ceil(remaining * 1000)))
+        if ready < 0 && errno == EINTR { continue }
+        guard ready > 0 else { return nil }
+        let count = chunk.withUnsafeMutableBytes { read(reader.fileDescriptor, $0.baseAddress, $0.count) }
+        if count < 0 && errno == EINTR { continue }
+        if count == 0 { return data }
+        guard count > 0 else { return nil }
+        data.append(contentsOf: chunk.prefix(count))
+        guard data.count <= 1_048_576 else { return nil }
     }
+}
+
+private func parseResetTime(_ value: String?) -> Date? {
+    guard let value, !value.isEmpty else { return nil }
+    let date = (try? Date(value, strategy: .iso8601))
+        ?? (try? Date(value, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+    guard let date, date.timeIntervalSince1970 > 0 else { return nil }
+    return date
 }
 
 struct UsageLimitsCard: View {

@@ -13,12 +13,13 @@ final class AppModel: ObservableObject {
     @Published private(set) var isRefreshingUsageLimits = false
     @Published private(set) var aiUsage: [String: UsageSummaryCache.Entry] = [:]
     @Published var isRefreshingAIUsage = false
+    private var claudeAskedAt: Date?
     /// Views reload only while the panel is open
     var panelOpen = false {
         didSet {
             if panelOpen {
                 store.noteChanges()
-                if !oldValue { reloadUsageLimits() }
+                if !oldValue { reloadUsageLimits(onOpen: true) }
             }
         }
     }
@@ -27,7 +28,10 @@ final class AppModel: ObservableObject {
         recorder = Recorder(store: store)
         recorder.onTick = { [weak self] in
             guard let self else { return }
-            if panelOpen { store.noteChangesIfAny() }
+            if panelOpen {
+                store.noteChangesIfAny()
+                showClaudeUsage()
+            }
             showToday()
         }
         showToday()
@@ -42,17 +46,39 @@ final class AppModel: ObservableObject {
         UsageSummaryCache.save(aiUsage)
     }
 
-    func reloadUsageLimits() {
-        claudeUsage = ClaudeUsage.load()
+    /// On opening the panel, Claude Code is asked at most every five minutes, since the server refuses
+    /// frequent requests; the Refresh button always asks
+    func reloadUsageLimits(onOpen: Bool = false) {
+        showClaudeUsage()
         guard !isRefreshingUsageLimits else { return }
         isRefreshingUsageLimits = true
+        let askClaude = !onOpen || claudeAskedAt.map { Date.now.timeIntervalSince($0) >= 300 } ?? true
+        if askClaude { claudeAskedAt = .now }
         Task {
-            let snapshot = await Task.detached(priority: .utility) { AntigravityUsage.load() }.value
-            if let snapshot {
-                antigravityUsage = snapshot
-            }
+            // Each shows as soon as it arrives, so a slow tool doesn't hold up the other
+            async let claude: Void = refreshClaudeUsage(asking: askClaude)
+            async let antigravity: Void = refreshAntigravityUsage()
+            _ = await (claude, antigravity)
             isRefreshingUsageLimits = false
         }
+    }
+
+    private func refreshClaudeUsage(asking: Bool) async {
+        guard asking, let snapshot = await Task.detached(priority: .utility, operation: { ClaudeUsage.fetch() }).value else { return }
+        try? ClaudeUsage.save(snapshot)
+        claudeUsage = snapshot
+    }
+
+    private func refreshAntigravityUsage() async {
+        guard let snapshot = await Task.detached(priority: .utility, operation: { AntigravityUsage.load() }).value else { return }
+        antigravityUsage = snapshot
+    }
+
+    /// Shows what the status line last recorded, in another process
+    private func showClaudeUsage() {
+        let snapshot = ClaudeUsage.load()
+        // Assigned only on change, since every assignment redraws the panel
+        if let snapshot, snapshot.receivedAt != claudeUsage?.receivedAt { claudeUsage = snapshot }
     }
 
     /// Today's total as hours and minutes
