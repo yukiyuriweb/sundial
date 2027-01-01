@@ -55,17 +55,23 @@ final class AppModel: ObservableObject {
         let askClaude = !onOpen || claudeAskedAt.map { Date.now.timeIntervalSince($0) >= 300 } ?? true
         if askClaude { claudeAskedAt = .now }
         Task {
-            let claude = Task.detached(priority: .utility) { askClaude ? ClaudeUsage.fetch() : nil }
-            let antigravity = Task.detached(priority: .utility) { AntigravityUsage.load() }
-            if let snapshot = await claude.value {
-                try? ClaudeUsage.save(snapshot)
-                claudeUsage = snapshot
-            }
-            if let snapshot = await antigravity.value {
-                antigravityUsage = snapshot
-            }
+            // Each shows as soon as it arrives, so a slow tool doesn't hold up the other
+            async let claude: Void = refreshClaudeUsage(asking: askClaude)
+            async let antigravity: Void = refreshAntigravityUsage()
+            _ = await (claude, antigravity)
             isRefreshingUsageLimits = false
         }
+    }
+
+    private func refreshClaudeUsage(asking: Bool) async {
+        guard asking, let snapshot = await Task.detached(priority: .utility, operation: { ClaudeUsage.fetch() }).value else { return }
+        try? ClaudeUsage.save(snapshot)
+        claudeUsage = snapshot
+    }
+
+    private func refreshAntigravityUsage() async {
+        guard let snapshot = await Task.detached(priority: .utility, operation: { AntigravityUsage.load() }).value else { return }
+        antigravityUsage = snapshot
     }
 
     /// Shows what the status line last recorded, in another process
