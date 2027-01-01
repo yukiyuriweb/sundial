@@ -9,6 +9,7 @@ let package = Package(
             name: "Sundial",
             path: "Sources/Sundial",
             linkerSettings: [.linkedLibrary("sqlite3")]
-        )
+        ),
+        .testTarget(name: "SundialTests", dependencies: ["Sundial"])
     ]
 )
